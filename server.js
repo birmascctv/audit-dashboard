@@ -24,6 +24,7 @@ import {
   ensurePurchasingSchema, insertPurchaseHistoryRows, putPurchaseArchiveChunk,
   finishPurchaseArchive, listPurchaseHistoryImports, recordPurchasingWeeklyReview, getPurchaseHistoryReport,
 } from './purchasingStore.js';
+import { purchaseHistoryClearHandler, purchaseHistoryRemovalHandler } from './purchasingHistoryRoutes.js';
 
 export function parseSafeMoney(val) {
   if (val === undefined || val === null || val === '') return 0;
@@ -3094,6 +3095,9 @@ async function startServer() {
     try { res.json({ success: true, imports: listPurchaseHistoryImports(db.getDb()) }); }
     catch (err) { res.status(500).json({ success: false, error: err.message }); }
   });
+
+  app.delete('/api/purchasing/history', purchaseHistoryClearHandler(db.getDb));
+  app.delete('/api/purchasing/history/:id', purchaseHistoryRemovalHandler(db.getDb));
 
   app.get('/api/purchasing/history/report', (req, res) => {
     if (!canAccessPurchasing(req.authUser?.userId)) return res.status(403).json({ success: false, error: 'Access denied.' });

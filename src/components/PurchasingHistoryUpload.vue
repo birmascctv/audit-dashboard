@@ -121,30 +121,52 @@ function close() {
 </script>
 
 <template>
-  <div v-if="isOpen" class="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4" @click.self="close" @keydown.esc="close">
-    <section role="dialog" aria-modal="true" aria-label="Upload purchase history CSV" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
-      <header class="flex items-start justify-between gap-4 border-b p-5">
+  <div v-if="isOpen" class="purchasing-upload-overlay" @click.self="close" @keydown.esc="close">
+    <section role="dialog" aria-modal="true" aria-label="Upload purchase history CSV" class="purchasing-upload-dialog">
+      <header class="purchasing-upload-header">
         <div><h2 class="flex items-center gap-2 text-lg font-bold"><FileSpreadsheet class="h-5 w-5 text-teal-700" />Purchase History CSV</h2><p class="mt-1 text-xs text-slate-600">Reference data only: this does not track open orders, receipts, or incoming stock. CSV header must be on row 12.</p></div>
         <button type="button" class="rounded-lg border p-2" :disabled="busy" aria-label="Close upload" @click="close"><X class="h-4 w-4" /></button>
       </header>
-      <div class="space-y-4 p-5">
-        <label class="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-8 text-center hover:border-teal-600" @dragover.prevent @drop.prevent="chooseFile">
+      <div class="purchasing-upload-content">
+        <label class="purchasing-upload-drop" @dragover.prevent @drop.prevent="chooseFile">
           <UploadCloud class="h-8 w-8 text-teal-700" /><span class="text-sm font-bold">{{ file ? file.name : 'Choose or drop a purchase-history CSV' }}</span>
           <span class="text-xs text-slate-500">{{ file ? `${(file.size / 1024).toFixed(1)} KB` : 'Required fields and units are validated before import.' }}</span>
           <input ref="input" type="file" accept=".csv,text/csv" class="sr-only" :disabled="busy" @change="chooseFile">
         </label>
         <div v-if="errors.length" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"><p v-for="error in errors" :key="error">{{ error }}</p></div>
-        <div v-if="rows.length" class="rounded-xl border p-4">
+        <div v-if="rows.length" class="purchasing-upload-preview">
           <div class="flex flex-wrap justify-between gap-2 text-sm"><strong>Preview: {{ rows.length.toLocaleString() }} rows</strong><span>{{ excluded.toLocaleString() }} rows from excluded categories will be archived but not used in analysis.</span></div>
           <p class="mt-1 text-xs text-slate-500">The `Total`, `Receipt Qty`, `Required Date`, and status fields are reference-only. Purchase date and PO Qty are the historical purchase signals.</p>
-          <div class="mt-3 overflow-x-auto"><table class="w-full min-w-[1000px] text-left text-xs"><thead class="bg-slate-50"><tr><th v-for="heading in ['Purchase #','Date','Outlet','Supplier','Product','Category','Unit','PO qty','Equivalent qty','Analysis']" :key="heading" class="p-2">{{ heading }}</th></tr></thead><tbody><tr v-for="row in sample" :key="`${row.source_row}-${row.purchase_number}`" class="border-t"><td class="p-2">{{ row.purchase_number }}</td><td class="p-2">{{ row.purchase_date }}</td><td class="p-2">{{ row.branch }}</td><td class="p-2">{{ row.supplier_name }}</td><td class="p-2">{{ row.product_name }}</td><td class="p-2">{{ row.category }}</td><td class="p-2">{{ row.unit }}</td><td class="p-2">{{ row.po_qty }}</td><td class="p-2">{{ row.equivalent_qty }} {{ row.base_unit }}</td><td class="p-2">{{ row.excluded ? 'Excluded category' : 'Included' }}</td></tr></tbody></table></div>
+          <div class="mt-3 overflow-x-auto"><table class="purchasing-upload-table"><thead><tr><th v-for="heading in ['Purchase #','Date','Outlet','Supplier','Product','Category','Unit','PO qty','Equivalent qty','Analysis']" :key="heading">{{ heading }}</th></tr></thead><tbody><tr v-for="row in sample" :key="`${row.source_row}-${row.purchase_number}`"><td>{{ row.purchase_number }}</td><td>{{ row.purchase_date }}</td><td>{{ row.branch }}</td><td>{{ row.supplier_name }}</td><td>{{ row.product_name }}</td><td>{{ row.category }}</td><td>{{ row.unit }}</td><td>{{ row.po_qty }}</td><td>{{ row.equivalent_qty }} {{ row.base_unit }}</td><td>{{ row.excluded ? 'Excluded category' : 'Included' }}</td></tr></tbody></table></div>
         </div>
         <p v-if="busy" role="status" class="rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{{ progress }}</p>
         <div v-if="result" class="flex items-start gap-2 rounded-lg p-3 text-sm" :class="result.success ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'">
           <CheckCircle2 v-if="result.success" class="mt-0.5 h-4 w-4 shrink-0" /><AlertCircle v-else class="mt-0.5 h-4 w-4 shrink-0" />{{ result.message }}
         </div>
-        <footer class="flex justify-end gap-2 border-t pt-4"><button type="button" class="rounded-lg border px-4 py-2 text-sm font-bold" :disabled="busy" @click="close">Close</button><button type="button" class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" :disabled="busy || !rows.length || errors.length" @click="upload">Import reference history</button></footer>
+        <footer class="purchasing-upload-footer"><button type="button" class="purchasing-upload-secondary" :disabled="busy" @click="close">Close</button><button type="button" class="purchasing-upload-primary" :disabled="busy || !rows.length || errors.length" @click="upload">Import reference history</button></footer>
       </div>
     </section>
   </div>
 </template>
+
+<style scoped>
+.purchasing-upload-overlay{position:fixed;inset:0;z-index:120;display:flex;align-items:center;justify-content:center;background:#0f172a99;padding:16px}
+.purchasing-upload-dialog{width:100%;max-width:1024px;max-height:92vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:16px;background:#fff;color:#0f172a;box-shadow:0 24px 48px #0f172a33}
+.purchasing-upload-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;border-bottom:1px solid #e2e8f0;padding:20px}
+.purchasing-upload-header h2{font-size:18px;font-weight:700}
+.purchasing-upload-header button{display:grid;width:36px;height:36px;place-items:center;border:1px solid #e2e8f0;border-radius:8px;color:#475569}
+.purchasing-upload-content{display:grid;gap:16px;padding:20px}
+.purchasing-upload-drop{display:flex;cursor:pointer;flex-direction:column;align-items:center;gap:8px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;padding:32px;text-align:center}
+.purchasing-upload-drop:hover{border-color:#007c78}
+.purchasing-upload-preview{border:1px solid #e2e8f0;border-radius:12px;padding:16px}
+.purchasing-upload-table{width:100%;min-width:1000px;border-collapse:collapse;text-align:left;font-size:12px;line-height:18px}
+.purchasing-upload-table th,.purchasing-upload-table td{border-bottom:1px solid #e2e8f0;padding:8px}
+.purchasing-upload-table th{background:#f8fafc;color:#475569;font-size:12px;font-weight:600}
+.purchasing-upload-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #e2e8f0;padding-top:16px}
+.purchasing-upload-secondary,.purchasing-upload-primary{min-height:40px;border:1px solid #e2e8f0;border-radius:8px;padding:0 16px;font-size:13px;font-weight:600}
+.purchasing-upload-secondary{background:#fff;color:#334155}
+.purchasing-upload-primary{border-color:#007c78;background:#007c78;color:#fff}
+.purchasing-upload-primary:disabled,.purchasing-upload-secondary:disabled{opacity:.5}
+.purchasing-upload-dialog :is(button,input):focus-visible{outline:2px solid #007c78;outline-offset:2px}
+@media (max-width:480px){.purchasing-upload-header,.purchasing-upload-content{padding:16px}.purchasing-upload-drop{padding:24px 12px}.purchasing-upload-footer{flex-wrap:wrap}}
+</style>

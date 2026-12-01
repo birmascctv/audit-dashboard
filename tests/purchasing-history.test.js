@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { parsePurchasingCsv } from '../purchasingCsv.js';
+import { purchaseHistoryClearHandler, purchaseHistoryRemovalHandler } from '../purchasingHistoryRoutes.js';
 import { captureStockSnapshot } from '../stockSnapshots.js';
 import {
   calculateHolidayWindow, ensurePurchasingSchema, insertPurchaseHistoryRows,
-  isExcludedPurchasingCategory, getPurchaseHistoryReport,
+  isExcludedPurchasingCategory, getPurchaseHistoryReport, putPurchaseArchiveChunk,
+  finishPurchaseArchive, listPurchaseHistoryImports, removePurchaseHistoryImport, clearPurchaseHistory,
 } from '../purchasingStore.js';
 import {
   DEFAULT_PURCHASING_SETTINGS, getPurchasingPlanner, saveHolidayAdjustment,
@@ -64,6 +66,83 @@ test('purchase history imports deduplicate cross-file rows and retain excluded-c
   assert.equal(db.prepare("SELECT excluded FROM purchasing_history_records WHERE purchase_number='PO-2'").get().excluded, 1);
   assert.equal(isExcludedPurchasingCategory('LAIN-LAIN'), true);
   db.close();
+});
+
+test('removing an import deletes its owned records and archive, then allows reimport', () => {
+  const { stock, sales, match } = fixture();
+  stock.exec('PRAGMA foreign_keys=ON');
+  const [record] = parsePurchasingCsv(csv());
+  insertPurchaseHistoryRows(stock, { importId: 'one', filename: 'one.csv', uploadedBy: 'Bertha', rows: [record] });
+  insertPurchaseHistoryRows(stock, { importId: 'two', filename: 'two.csv', uploadedBy: 'Bertha', rows: [record] });
+  const archive = Buffer.from(csv());
+  putPurchaseArchiveChunk(stock, 'one', 0, archive);
+  finishPurchaseArchive(stock, 'one', archive.length, 1);
+  savePurchasingProductSettings(stock, { storeId: 's', productId: 'p', supplier: 'Vendor A' });
+  assert.equal(getPurchasingPlanner(stock, sales, match, '2026-11-13').rows[0].lastPo.number, 'PO-1');
+  assert.equal(removePurchaseHistoryImport(stock, 'one'), true);
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_archive_chunks WHERE import_id=?').get('one').n, 0);
+  const refreshed = getPurchasingPlanner(stock, sales, match, '2026-11-13');
+  assert.equal(refreshed.rows[0].lastPo, null);
+  assert.equal(refreshed.historyOptions.suppliers.includes('Vendor A'), false);
+  assert.equal(refreshed.imports.length, 1);
+  assert.equal(stock.prepare('SELECT selected_supplier FROM purchasing_product_settings WHERE store_id=? AND product_id=?').get('s', 'p').selected_supplier, 'Vendor A');
+  assert.deepEqual(insertPurchaseHistoryRows(stock, { importId: 'again', filename: 'again.csv', uploadedBy: 'Bertha', rows: [record] }), { inserted: 1, duplicates: 0 });
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_imports WHERE id=?').get('two').n, 1);
+  stock.close(); sales.close();
+});
+
+test('unverified import ownership is disabled and clear-all preserves settings and permits reimport', () => {
+  const { stock, sales } = fixture();
+  const [record] = parsePurchasingCsv(csv());
+  insertPurchaseHistoryRows(stock, { importId: 'one', filename: 'one.csv', uploadedBy: 'Bertha', rows: [record] });
+  putPurchaseArchiveChunk(stock, 'one', 0, Buffer.from(csv()));
+  savePurchasingProductSettings(stock, { storeId: 's', productId: 'p', supplier: 'Vendor A' });
+  stock.prepare('UPDATE purchasing_history_imports SET row_count=2 WHERE id=?').run('one');
+  assert.equal(listPurchaseHistoryImports(stock)[0].canRemove, 0);
+  assert.throws(() => removePurchaseHistoryImport(stock, 'one'), /ownership cannot be verified/);
+  clearPurchaseHistory(stock);
+  for (const table of ['purchasing_history_records', 'purchasing_history_imports', 'purchasing_history_archive_chunks']) {
+    assert.equal(stock.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n, 0);
+  }
+  assert.equal(stock.prepare('SELECT selected_supplier FROM purchasing_product_settings').get().selected_supplier, 'Vendor A');
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM stock_snapshots').get().n, 1);
+  assert.deepEqual(insertPurchaseHistoryRows(stock, { importId: 'again', filename: 'again.csv', uploadedBy: 'Bertha', rows: [record] }), { inserted: 1, duplicates: 0 });
+  stock.close(); sales.close();
+});
+
+test('history deletion rolls back on archive failure', () => {
+  const { stock, sales } = fixture();
+  const [record] = parsePurchasingCsv(csv());
+  insertPurchaseHistoryRows(stock, { importId: 'one', filename: 'one.csv', uploadedBy: 'Bertha', rows: [record] });
+  putPurchaseArchiveChunk(stock, 'one', 0, Buffer.from(csv()));
+  stock.exec("CREATE TRIGGER reject_archive_delete BEFORE DELETE ON purchasing_history_archive_chunks BEGIN SELECT RAISE(ABORT,'archive failure'); END");
+  assert.throws(() => removePurchaseHistoryImport(stock, 'one'), /archive failure/);
+  assert.throws(() => clearPurchaseHistory(stock), /archive failure/);
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_records').get().n, 1);
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_imports').get().n, 1);
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_archive_chunks').get().n, 1);
+  stock.close(); sales.close();
+});
+
+test('history removal and clearing require Purchasing access and DELETE confirmation', () => {
+  const { stock, sales } = fixture();
+  const [record] = parsePurchasingCsv(csv());
+  insertPurchaseHistoryRows(stock, { importId: 'one', filename: 'one.csv', uploadedBy: 'Bertha', rows: [record] });
+  let status = 200, body;
+  const res = { status(code) { status = code; return this; }, json(value) { body = value; return this; } };
+  const remove = purchaseHistoryRemovalHandler(() => stock), clear = purchaseHistoryClearHandler(() => stock);
+  remove({ authUser: { userId: 'other' }, params: { id: 'one' } }, res);
+  assert.equal(status, 403);
+  clear({ authUser: { userId: 'other' }, body: { confirmation: 'DELETE' } }, res);
+  assert.equal(status, 403);
+  clear({ authUser: { userId: 'user-superadmin' }, body: { confirmation: 'delete' } }, res);
+  assert.equal(status, 400);
+  assert.equal(stock.prepare('SELECT COUNT(*) n FROM purchasing_history_imports').get().n, 1);
+  status = 200;
+  clear({ authUser: { userId: 'user-superadmin' }, body: { confirmation: 'DELETE' } }, res);
+  assert.equal(status, 200);
+  assert.equal(body.success, true);
+  stock.close(); sales.close();
 });
 
 test('holiday calculation windows follow the supplied weekday mappings', () => {
@@ -126,6 +205,10 @@ test('purchase history is reference-only and does not change sales or recommenda
   const after = getPurchasingPlanner(stock, sales, match, '2026-11-13').rows[0];
   assert.equal(after.selectedSupplier, '');
   assert.equal(after.historicalPurchase, undefined);
+  assert.equal(after.lastPo.number, 'PO-1');
+  assert.equal(after.lastPo.quantity, 2);
+  assert.equal(after.lastPo.unit, 'Carton @ 24 Can');
+  assert.equal(after.lastPoStatus, 'available');
   assert.equal(after.suppliers.length, 0);
   assert.equal(after.avgDailyRaw, before.avgDailyRaw);
   assert.equal(after.avgWeeklyRaw, before.avgWeeklyRaw);
@@ -138,6 +221,42 @@ test('purchase history is reference-only and does not change sales or recommenda
   const selected = getPurchasingPlanner(stock, sales, match, '2026-11-13').rows[0];
   assert.equal(selected.conversionQty, 1);
   assert.equal(selected.recommendation7.orderQty, before.recommendation7.orderQty);
+  stock.close(); sales.close();
+});
+test('last PO requires an exact outlet and product variant match and never attributes Head Office', () => {
+  const { stock, sales, match } = fixture();
+  const [record] = parsePurchasingCsv(csv());
+  const variants = [
+    { ...record, purchase_number: 'PO-OTHER-OUTLET', branch: 'Kuningan', purchase_date: '2026-11-20', source_row: 13 },
+    { ...record, purchase_number: 'PO-OTHER-VARIANT', product_code: 'SKU-2', product_name: 'Other Variant', purchase_date: '2026-11-21', source_row: 14 },
+    { ...record, purchase_number: 'PO-HEAD-OFFICE', branch: 'Head Office - Sudirman', purchase_date: '2026-11-22', source_row: 15 },
+    { ...record, purchase_number: 'PO-OLDER-MATCH', purchase_date: '2026-11-17', source_row: 16 },
+    { ...record, purchase_number: 'PO-LATEST-MATCH', purchase_date: '2026-11-19', source_row: 17 },
+  ];
+  insertPurchaseHistoryRows(stock, { importId: 'po-match', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: variants });
+  const row = getPurchasingPlanner(stock, sales, match, '2026-11-23').rows[0];
+  assert.equal(row.lastPo.number, 'PO-LATEST-MATCH');
+  assert.equal(row.lastPo.supplier, 'Vendor A');
+  assert.equal(row.lastPo.date, '2026-11-19');
+  assert.equal(row.lastPo.quantity, 2);
+  assert.equal(row.lastPo.unit, 'Carton @ 24 Can');
+  assert.equal(row.lastPoStatus, 'available');
+  const onlyHeadOffice = fixture();
+  const [headOfficeRecord] = parsePurchasingCsv(csv().replace(',Sudirman,Vendor A,', ',Head Office - Sudirman,Vendor A,'));
+  insertPurchaseHistoryRows(onlyHeadOffice.stock, { importId: 'head-office', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: [headOfficeRecord] });
+  const unavailable = getPurchasingPlanner(onlyHeadOffice.stock, onlyHeadOffice.sales, onlyHeadOffice.match, '2026-11-23').rows[0];
+  assert.equal(unavailable.lastPo, null);
+  assert.equal(unavailable.lastPoStatus, 'unavailable');
+  onlyHeadOffice.stock.close(); onlyHeadOffice.sales.close();
+  stock.close(); sales.close();
+});
+test('conflicting product identity on a matching SKU makes Last PO unavailable', () => {
+  const { stock, sales, match } = fixture();
+  const [record] = parsePurchasingCsv(csv().replace(',DRINKS,BEER,Product A,Carton', ',DRINKS,BEER,Unrelated Product,Carton'));
+  insertPurchaseHistoryRows(stock, { importId: 'po-conflict', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: [record] });
+  const row = getPurchasingPlanner(stock, sales, match, '2026-11-23').rows[0];
+  assert.equal(row.lastPo, null);
+  assert.equal(row.lastPoStatus, 'unavailable');
   stock.close(); sales.close();
 });
 test('holiday analysis reports incomplete windows instead of treating missing sales as zero', () => {

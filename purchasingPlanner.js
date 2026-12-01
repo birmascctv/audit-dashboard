@@ -1,4 +1,4 @@
-import { ensurePurchasingSchema, isExcludedPurchasingCategory, calculateHolidayWindow } from './purchasingStore.js';
+import { ensurePurchasingSchema, isExcludedPurchasingCategory, calculateHolidayWindow, listPurchaseHistoryImports } from './purchasingStore.js';
 import { sameUnit, unitConversionIssue } from './src/utils/reorderDecision.js';
 
 const DAY_MS = 86400000;
@@ -406,8 +406,77 @@ export function getPurchasingPlanner(stockDb, salesDb, matchStore, today = new I
     if (!historyUnitReviews.has(key)) historyUnitReviews.set(key, []);
     historyUnitReviews.get(key).push(record);
   }
+  const stockBySku = new Map();
+  const stockByVariant = new Map();
+  const stockByIdentity = new Map();
+  const addStockIndex = (index, storeId, value, stock) => {
+    const normalized = normalizeName(value);
+    if (!normalized) return;
+    const key = pair(storeId, normalized);
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(stock);
+  };
+  const addStockIdentity = (storeId, value, stock) => {
+    const normalized = normalizeName(value);
+    if (!normalized) return;
+    const key = pair(storeId, normalized);
+    if (!stockByIdentity.has(key)) stockByIdentity.set(key, new Set());
+    stockByIdentity.get(key).add(stock);
+  };
+  for (const stock of stocks) {
+    addStockIndex(stockBySku, stock.storeId, stock.sku, stock);
+    addStockIndex(stockByVariant, stock.storeId, stock.productVariant, stock);
+    addStockIdentity(stock.storeId, stock.productName, stock);
+    addStockIdentity(stock.storeId, stock.productVariant, stock);
+  }
+  const purchaseCandidates = (record, storeId) => {
+    const identityKey = pair(storeId, normalizeName(record.productName));
+    const variants = stockByVariant.get(identityKey) || [];
+    const identityMatches = stockByIdentity.get(identityKey);
+    const code = normalizeName(record.productCode);
+    if (!code) return { matches: variants, uncertain: [] };
+    const skuMatches = stockBySku.get(pair(storeId, code)) || [];
+    if (!skuMatches.length) return { matches: variants.filter((stock) => !normalizeName(stock.sku)), uncertain: [] };
+    const confirmedMatches = skuMatches.filter((stock) => identityMatches?.has(stock));
+    return skuMatches.length === 1 && confirmedMatches.length === 1
+      ? { matches: confirmedMatches, uncertain: [] }
+      : { matches: [], uncertain: skuMatches };
+  };
+  const latestPurchaseByProduct = new Map();
+  const uncertainPurchaseKeys = new Set();
+  const headOfficePurchaseKeys = new Set();
+  const stockStoreIds = [...new Set(stocks.map((stock) => stock.storeId))];
+  const headOfficeBranch = /head\s*office|headquarters?|kantor\s+pusat|(?:^|[\s/-])ho(?:$|[\s/-])/i;
+  for (const record of stockDb.prepare(`SELECT id,product_code productCode,product_name productName,branch,
+      purchase_number purchaseNumber,purchase_date purchaseDate,supplier_name supplier,po_qty quantity,unit
+    FROM purchasing_history_records`).iterate()) {
+    if (headOfficeBranch.test(record.branch)) {
+      for (const storeId of stockStoreIds) {
+        const { matches, uncertain } = purchaseCandidates(record, storeId);
+        if (matches.length === 1) headOfficePurchaseKeys.add(pair(storeId, matches[0].productId));
+        for (const stock of uncertain) headOfficePurchaseKeys.add(pair(storeId, stock.productId));
+      }
+      continue;
+    }
+    const storeId = matchStore(record.branch);
+    if (!storeId) continue;
+    const { matches, uncertain } = purchaseCandidates(record, storeId);
+    for (const stock of uncertain) uncertainPurchaseKeys.add(pair(storeId, stock.productId));
+    if (matches.length !== 1) continue;
+    const stock = matches[0];
+    const key = pair(storeId, stock.productId);
+    const previous = latestPurchaseByProduct.get(key);
+    if (!previous || record.purchaseDate > previous.date ||
+      (record.purchaseDate === previous.date && record.id > previous.purchaseId)) {
+      latestPurchaseByProduct.set(key, {
+        purchaseId: record.id, number: record.purchaseNumber, supplier: record.supplier, date: record.purchaseDate,
+        quantity: record.quantity, unit: record.unit,
+      });
+    }
+  }
   const rows = stocks.map((stock) => {
     const key = pair(stock.storeId, stock.productId);
+    const latestPurchase = latestPurchaseByProduct.get(key);
     const orderHistory = historyOptions.get(normalizeName(stock.productName || stock.productVariant));
     const preferences = productSettings.get(key) || {};
     const history = productSales.get(key) || new Map();
@@ -555,6 +624,12 @@ export function getPurchasingPlanner(stockDb, salesDb, matchStore, today = new I
       historySuppliers: orderHistory ? [...orderHistory.suppliers.values()] : [],
       historyUnits: orderHistory ? [...orderHistory.units.values()] : [],
       historyUnitReviews: historyUnitReviews.get(normalizeName(stock.productName || stock.productVariant)) || [],
+      lastPo: uncertainPurchaseKeys.has(key) || !latestPurchase ? null : {
+        number: latestPurchase.number, supplier: latestPurchase.supplier, date: latestPurchase.date,
+        quantity: latestPurchase.quantity, unit: latestPurchase.unit,
+      },
+      lastPoStatus: uncertainPurchaseKeys.has(key) ? 'unavailable' : latestPurchaseByProduct.has(key) ? 'available' :
+        (!stock.sku && !stock.productVariant) || headOfficePurchaseKeys.has(key) ? 'unavailable' : 'none',
       baseUnit, conversionQty,
       suggestedMinStock7: recommendation7 ? Math.ceil(recommendation7.forecastOrderUpTo) : null,
       suggestedMinStock10: recommendation10 ? Math.ceil(recommendation10.forecastOrderUpTo) : null,
@@ -580,9 +655,7 @@ export function getPurchasingPlanner(stockDb, salesDb, matchStore, today = new I
       return { storeId: store.id, store: store.name, adjustmentPct: adjustment?.adjustment_pct ?? null, combinedGroup: adjustment?.combined_group || '' };
     }),
   }));
-  const imports = stockDb.prepare(`SELECT id,filename,file_size fileSize,uploaded_at uploadedAt,uploaded_by uploadedBy,
-    row_count rowCount,duplicate_count duplicateCount,archive_byte_length IS NOT NULL archived
-    FROM purchasing_history_imports ORDER BY uploaded_at DESC`).all();
+  const imports = listPurchaseHistoryImports(stockDb);
   const hasSnapshotLog = stockDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_snapshot_sync_log'").get();
   const snapshotSync = hasSnapshotLog ? stockDb.prepare(`SELECT business_date businessDate,captured_at capturedAt,status,row_count rowCount,error
     FROM stock_snapshot_sync_log ORDER BY id DESC LIMIT 1`).get() || null : null;
