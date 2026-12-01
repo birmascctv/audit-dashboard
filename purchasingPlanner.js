@@ -1,4 +1,4 @@
-import { ensurePurchasingSchema, isExcludedPurchasingCategory, calculateHolidayWindow } from './purchasingStore.js';
+import { ensurePurchasingSchema, isExcludedPurchasingCategory, calculateHolidayWindow, listPurchaseHistoryImports } from './purchasingStore.js';
 import { sameUnit, unitConversionIssue } from './src/utils/reorderDecision.js';
 
 const DAY_MS = 86400000;
@@ -655,9 +655,7 @@ export function getPurchasingPlanner(stockDb, salesDb, matchStore, today = new I
       return { storeId: store.id, store: store.name, adjustmentPct: adjustment?.adjustment_pct ?? null, combinedGroup: adjustment?.combined_group || '' };
     }),
   }));
-  const imports = stockDb.prepare(`SELECT id,filename,file_size fileSize,uploaded_at uploadedAt,uploaded_by uploadedBy,
-    row_count rowCount,duplicate_count duplicateCount,archive_byte_length IS NOT NULL archived
-    FROM purchasing_history_imports ORDER BY uploaded_at DESC`).all();
+  const imports = listPurchaseHistoryImports(stockDb);
   const hasSnapshotLog = stockDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_snapshot_sync_log'").get();
   const snapshotSync = hasSnapshotLog ? stockDb.prepare(`SELECT business_date businessDate,captured_at capturedAt,status,row_count rowCount,error
     FROM stock_snapshot_sync_log ORDER BY id DESC LIMIT 1`).get() || null : null;

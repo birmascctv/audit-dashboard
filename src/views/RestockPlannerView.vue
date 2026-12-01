@@ -65,6 +65,13 @@ const settingsDraft = ref({});
 const settingsError = ref('');
 const busy = ref(false);
 const uploadOpen = ref(false);
+const removalItem = ref(null);
+const clearingHistory = ref(false);
+const removalBusy = ref(false);
+const removalError = ref('');
+const removalConfirmation = ref('');
+const removalDialog = ref(null);
+let removalTrigger = null;
 const selectedHolidayStore = ref('');
 const selectedHolidayId = ref('');
 const holidayForecastRows = ref([]);
@@ -580,6 +587,49 @@ async function purchaseImported() {
   await refresh();
 }
 
+function confirmHistoryRemoval(item, trigger) {
+  removalTrigger = trigger;
+  removalError.value = '';
+  removalConfirmation.value = '';
+  clearingHistory.value = !item;
+  removalItem.value = item || { filename: '' };
+  nextTick(() => removalDialog.value?.querySelector('[data-removal-focus]')?.focus());
+}
+
+function closeHistoryRemoval() {
+  if (removalBusy.value) return;
+  removalItem.value = null;
+  nextTick(() => removalTrigger?.isConnected && removalTrigger.focus());
+}
+
+function historyRemovalKeydown(event) {
+  if (event.key === 'Escape') { event.preventDefault(); closeHistoryRemoval(); return; }
+  if (event.key !== 'Tab') return;
+  const controls = [...removalDialog.value.querySelectorAll('input:not(:disabled),button:not(:disabled)')];
+  if (!controls.length) { event.preventDefault(); return; }
+  if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1).focus(); }
+  else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus(); }
+}
+
+async function removeHistory() {
+  if (!removalItem.value || removalBusy.value || (clearingHistory.value && removalConfirmation.value !== 'DELETE')) return;
+  removalBusy.value = true;
+  removalError.value = '';
+  try {
+    const url = clearingHistory.value ? '/api/purchasing/history' : `/api/purchasing/history/${encodeURIComponent(removalItem.value.id)}`;
+    await authFetchJson(url, {
+      method: 'DELETE',
+      ...(clearingHistory.value ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmation: removalConfirmation.value }) } : {}),
+    });
+    const cleared = clearingHistory.value;
+    removalItem.value = null;
+    toast.success(cleared ? 'Purchase history cleared.' : 'Purchase history import removed.');
+    try { await loadPurchasing(); }
+    catch (err) { error.value = err.message || 'History was removed, but Purchasing data could not be refreshed.'; }
+  } catch (err) { removalError.value = err.message || 'Purchase history could not be removed.'; }
+  finally { removalBusy.value = false; }
+}
+
 const minStockPayload = (value, suggested) => value === '' || value == null || Number(value) === suggested ? null : Number(value);
 const minimumStockDescription = (value, suggested) => minStockPayload(value, suggested) === null
   ? suggested == null ? 'Automatic · no recommendation available' : `Automatic · suggested ${number(suggested)} ${selected.value?.baseUnit || ''}`
@@ -1081,7 +1131,7 @@ onUnmounted(() => {
 
       <template v-else>
         <section class="purchasing-filter-panel space-y-4">
-          <header class="flex flex-wrap items-center justify-between gap-3"><div><h2 class="purchasing-section-title">Purchase history files</h2><p class="mt-1 text-[13px] text-slate-600">Historical purchase references only; this list does not track open orders, receipts, or incoming stock.</p></div><button type="button" class="purchasing-primary-button" @click="uploadOpen = true"><UploadCloud :size="16" aria-hidden="true" />Upload purchase history CSV</button></header>
+          <header class="flex flex-wrap items-center justify-between gap-3"><div><h2 class="purchasing-section-title">Purchase history files</h2><p class="mt-1 text-[13px] text-slate-600">Historical purchase references only; this list does not track open orders, receipts, or incoming stock.</p></div><div class="flex flex-wrap gap-3"><button type="button" class="purchasing-secondary-button purchasing-danger-action" @click="confirmHistoryRemoval(null, $event.currentTarget)">Clear all purchase history</button><button type="button" class="purchasing-primary-button" @click="uploadOpen = true"><UploadCloud :size="16" aria-hidden="true" />Upload purchase history CSV</button></div></header>
           <dl class="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Purchase history import summary">
             <div class="purchasing-import-metric"><dt>CSV files</dt><dd>{{ number(importSummary.files) }}</dd></div>
             <div class="purchasing-import-metric"><dt>Rows saved</dt><dd>{{ number(importSummary.rows) }}</dd></div>
@@ -1089,9 +1139,9 @@ onUnmounted(() => {
             <div class="purchasing-import-metric"><dt>Archive status</dt><dd>{{ importSummary.incomplete ? `${number(importSummary.incomplete)} incomplete` : 'Complete' }}</dd></div>
           </dl>
           <p v-if="purchaseImportError" role="alert" class="text-sm text-red-700">{{ purchaseImportError }}</p>
-          <div class="overflow-x-auto"><table class="purchasing-data-table purchasing-import-table"><thead><tr><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Uploaded by</th><th scope="col" class="text-right">Rows saved</th><th scope="col" class="text-right">Duplicates</th><th scope="col">Original CSV</th></tr></thead><tbody>
-            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><button v-if="item.archived" type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download original <ChevronRight :size="14" aria-hidden="true" /></button><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td></tr>
-            <tr v-if="!data.imports.length"><td colspan="6" class="p-8 text-center text-slate-600">No purchase-history CSVs uploaded yet.</td></tr>
+          <div class="overflow-x-auto"><table class="purchasing-data-table purchasing-import-table"><thead><tr><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Uploaded by</th><th scope="col" class="text-right">Rows saved</th><th scope="col" class="text-right">Duplicates</th><th scope="col">Original CSV</th><th scope="col">Actions</th></tr></thead><tbody>
+            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><button v-if="item.archived" type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download original <ChevronRight :size="14" aria-hidden="true" /></button><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td><td><button type="button" class="purchasing-table-action purchasing-danger-action" :disabled="!item.canRemove" @click="confirmHistoryRemoval(item, $event.currentTarget)">Remove</button><span v-if="!item.canRemove" class="mt-1 block text-xs text-slate-600">Import ownership cannot be verified.</span></td></tr>
+            <tr v-if="!data.imports.length"><td colspan="7" class="p-8 text-center text-slate-600">No purchase-history CSVs uploaded yet.</td></tr>
           </tbody></table></div>
         </section>
       </template>
@@ -1193,6 +1243,19 @@ onUnmounted(() => {
         </div>
       </Transition>
     </Teleport>
+    <Teleport to="body">
+      <div v-if="removalItem" class="purchasing-removal-overlay" @click.self="closeHistoryRemoval" @keydown="historyRemovalKeydown">
+        <section ref="removalDialog" role="dialog" aria-modal="true" aria-labelledby="purchase-removal-title" aria-describedby="purchase-removal-description" class="purchasing-removal-dialog">
+          <h2 id="purchase-removal-title" class="purchasing-section-title">{{ clearingHistory ? 'Clear all purchase history?' : 'Remove purchase history?' }}</h2>
+          <p v-if="clearingHistory" id="purchase-removal-description" class="mt-3 text-sm text-slate-700">All imported purchase records, CSV archives and duplicate tracking will be deleted. Overlapping records may be removed and CSVs may need to be reuploaded. Saved product and supplier settings, stock and sales are kept.</p>
+          <p v-else id="purchase-removal-description" class="mt-3 text-sm text-slate-700"><strong>{{ removalItem.filename }}</strong> · {{ number(removalItem.rowCount) }} imported rows. The original CSV and its identifiable records will be deleted. Overlapping records may be removed and CSVs may need to be reuploaded. Saved settings are kept.</p>
+          <label v-if="clearingHistory" class="mt-3 block text-sm font-medium text-slate-700">Type DELETE to confirm<input v-model="removalConfirmation" data-removal-focus class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" autocomplete="off"></label>
+          <p v-if="removalError" role="alert" class="mt-3 text-sm text-red-700">{{ removalError }}</p>
+          <p v-if="removalBusy" role="status" class="mt-3 text-sm text-slate-600">Removing purchase history…</p>
+          <div class="mt-5 flex justify-end gap-3"><button :data-removal-focus="clearingHistory ? undefined : ''" type="button" class="purchasing-secondary-button" :disabled="removalBusy" @click="closeHistoryRemoval">Cancel</button><button type="button" class="purchasing-removal-confirm" :disabled="removalBusy || (clearingHistory && removalConfirmation !== 'DELETE')" @click="removeHistory">{{ clearingHistory ? 'Clear all' : 'Remove' }}</button></div>
+        </section>
+      </div>
+    </Teleport>
     <PurchasingHistoryUpload :is-open="uploadOpen" @close="uploadOpen = false" @imported="purchaseImported" />
   </div>
 </template>
@@ -1263,6 +1326,11 @@ onUnmounted(() => {
 .purchasing-table-action{display:inline-flex;min-height:32px;align-items:center;gap:3px;border-radius:6px;padding:0 8px;color:#007c78;font-size:13px;font-weight:600}
 .purchasing-table-action:hover{background:#f0fdfa}
 .purchasing-danger-action{color:#b91c1c}
+.purchasing-danger-action:disabled{color:#94a3b8;cursor:not-allowed}
+.purchasing-removal-overlay{position:fixed;inset:0;z-index:210;display:flex;align-items:center;justify-content:center;background:#0f172a99;padding:16px}
+.purchasing-removal-dialog{width:100%;max-width:480px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:20px;box-shadow:0 24px 48px #0f172a33}
+.purchasing-removal-confirm{min-height:40px;border-radius:8px;background:#b91c1c;padding:0 16px;color:#fff;font-size:13px;font-weight:600}
+.purchasing-removal-confirm:disabled{opacity:.5}
 .purchasing-archive-incomplete{color:#b45309;font-size:12px;font-weight:600}
 .purchasing-tag{display:inline-block;margin-left:6px;border-radius:9999px;background:#f1f5f9;padding:2px 7px;color:#475569;font-size:11px;font-weight:600}
 .purchasing-import-metric{min-width:0;border:1px solid #e2e8f0;border-radius:10px;background:#fff;padding:14px 16px}

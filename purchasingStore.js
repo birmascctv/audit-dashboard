@@ -264,9 +264,45 @@ export function finishPurchaseArchive(db, importId, byteLength, chunkCount) {
 
 export function listPurchaseHistoryImports(db) {
   ensurePurchasingSchema(db);
-  return db.prepare(`SELECT id,filename,file_size AS fileSize,uploaded_at AS uploadedAt,uploaded_by AS uploadedBy,
-    row_count AS rowCount,duplicate_count AS duplicateCount,
-    archive_byte_length IS NOT NULL AS archived FROM purchasing_history_imports ORDER BY uploaded_at DESC`).all();
+  return db.prepare(`SELECT i.id,i.filename,i.file_size AS fileSize,i.uploaded_at AS uploadedAt,i.uploaded_by AS uploadedBy,
+    i.row_count AS rowCount,i.duplicate_count AS duplicateCount,
+    i.archive_byte_length IS NOT NULL AS archived,
+    i.row_count=(SELECT COUNT(*) FROM purchasing_history_records r WHERE r.import_id=i.id) AS canRemove
+    FROM purchasing_history_imports i ORDER BY i.uploaded_at DESC`).all();
+}
+
+export function removePurchaseHistoryImport(db, importId) {
+  ensurePurchasingSchema(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const item = db.prepare(`SELECT row_count AS rowCount,
+      (SELECT COUNT(*) FROM purchasing_history_records WHERE import_id=?) AS actual
+      FROM purchasing_history_imports WHERE id=?`).get(importId, importId);
+    if (!item) { db.exec('ROLLBACK'); return false; }
+    if (item.rowCount !== item.actual) throw new Error('Import ownership cannot be verified; use Clear all purchase history.');
+    db.prepare('DELETE FROM purchasing_history_records WHERE import_id=?').run(importId);
+    db.prepare('DELETE FROM purchasing_history_archive_chunks WHERE import_id=?').run(importId);
+    db.prepare('DELETE FROM purchasing_history_imports WHERE id=?').run(importId);
+    db.exec('COMMIT');
+    return true;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function clearPurchaseHistory(db) {
+  ensurePurchasingSchema(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`DELETE FROM purchasing_history_records;
+      DELETE FROM purchasing_history_archive_chunks;
+      DELETE FROM purchasing_history_imports;`);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function recordPurchasingWeeklyReview(db, { reviewDate, stockDate = null, status, rowCount = 0, reorderCount = 0, error = null }) {
