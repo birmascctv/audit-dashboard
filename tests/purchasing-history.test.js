@@ -126,6 +126,10 @@ test('purchase history is reference-only and does not change sales or recommenda
   const after = getPurchasingPlanner(stock, sales, match, '2026-11-13').rows[0];
   assert.equal(after.selectedSupplier, '');
   assert.equal(after.historicalPurchase, undefined);
+  assert.equal(after.lastPo.number, 'PO-1');
+  assert.equal(after.lastPo.quantity, 2);
+  assert.equal(after.lastPo.unit, 'Carton @ 24 Can');
+  assert.equal(after.lastPoStatus, 'available');
   assert.equal(after.suppliers.length, 0);
   assert.equal(after.avgDailyRaw, before.avgDailyRaw);
   assert.equal(after.avgWeeklyRaw, before.avgWeeklyRaw);
@@ -138,6 +142,42 @@ test('purchase history is reference-only and does not change sales or recommenda
   const selected = getPurchasingPlanner(stock, sales, match, '2026-11-13').rows[0];
   assert.equal(selected.conversionQty, 1);
   assert.equal(selected.recommendation7.orderQty, before.recommendation7.orderQty);
+  stock.close(); sales.close();
+});
+test('last PO requires an exact outlet and product variant match and never attributes Head Office', () => {
+  const { stock, sales, match } = fixture();
+  const [record] = parsePurchasingCsv(csv());
+  const variants = [
+    { ...record, purchase_number: 'PO-OTHER-OUTLET', branch: 'Kuningan', purchase_date: '2026-11-20', source_row: 13 },
+    { ...record, purchase_number: 'PO-OTHER-VARIANT', product_code: 'SKU-2', product_name: 'Other Variant', purchase_date: '2026-11-21', source_row: 14 },
+    { ...record, purchase_number: 'PO-HEAD-OFFICE', branch: 'Head Office - Sudirman', purchase_date: '2026-11-22', source_row: 15 },
+    { ...record, purchase_number: 'PO-OLDER-MATCH', purchase_date: '2026-11-17', source_row: 16 },
+    { ...record, purchase_number: 'PO-LATEST-MATCH', purchase_date: '2026-11-19', source_row: 17 },
+  ];
+  insertPurchaseHistoryRows(stock, { importId: 'po-match', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: variants });
+  const row = getPurchasingPlanner(stock, sales, match, '2026-11-23').rows[0];
+  assert.equal(row.lastPo.number, 'PO-LATEST-MATCH');
+  assert.equal(row.lastPo.supplier, 'Vendor A');
+  assert.equal(row.lastPo.date, '2026-11-19');
+  assert.equal(row.lastPo.quantity, 2);
+  assert.equal(row.lastPo.unit, 'Carton @ 24 Can');
+  assert.equal(row.lastPoStatus, 'available');
+  const onlyHeadOffice = fixture();
+  const [headOfficeRecord] = parsePurchasingCsv(csv().replace(',Sudirman,Vendor A,', ',Head Office - Sudirman,Vendor A,'));
+  insertPurchaseHistoryRows(onlyHeadOffice.stock, { importId: 'head-office', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: [headOfficeRecord] });
+  const unavailable = getPurchasingPlanner(onlyHeadOffice.stock, onlyHeadOffice.sales, onlyHeadOffice.match, '2026-11-23').rows[0];
+  assert.equal(unavailable.lastPo, null);
+  assert.equal(unavailable.lastPoStatus, 'unavailable');
+  onlyHeadOffice.stock.close(); onlyHeadOffice.sales.close();
+  stock.close(); sales.close();
+});
+test('conflicting product identity on a matching SKU makes Last PO unavailable', () => {
+  const { stock, sales, match } = fixture();
+  const [record] = parsePurchasingCsv(csv().replace(',DRINKS,BEER,Product A,Carton', ',DRINKS,BEER,Unrelated Product,Carton'));
+  insertPurchaseHistoryRows(stock, { importId: 'po-conflict', filename: 'purchases.csv', uploadedBy: 'Bertha', rows: [record] });
+  const row = getPurchasingPlanner(stock, sales, match, '2026-11-23').rows[0];
+  assert.equal(row.lastPo, null);
+  assert.equal(row.lastPoStatus, 'unavailable');
   stock.close(); sales.close();
 });
 test('holiday analysis reports incomplete windows instead of treating missing sales as zero', () => {

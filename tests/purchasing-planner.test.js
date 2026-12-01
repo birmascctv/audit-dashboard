@@ -8,6 +8,7 @@ import {
 import { isReorderStockEligible, normalizePurchasingPreferences, summarizeOutletSync } from '../src/utils/purchasingPreferences.js';
 import { useToast } from '../src/composables/useToast.js';
 import { matchesRecommendationStatus, recommendationGroup, unitConversionIssue } from '../src/utils/reorderDecision.js';
+import { purchasingOverview } from '../src/utils/purchasingOverview.js';
 
 test('decision groups follow selected coverage and surface unavailable data', () => {
   const row = { daysLeft: 20, recommendation7: { orderQty: 0 }, recommendation10: { orderQty: 2 } };
@@ -30,6 +31,25 @@ test('status filter matches displayed decision groups for the selected coverage'
   assert.deepEqual(filtered('Healthy', '7'), [rows[1]]);
   assert.deepEqual(filtered('Reorder Soon', '10'), [rows[1]]);
   assert.deepEqual(filtered('Data Issues', 'both'), [rows[2]]);
+});
+
+test('overview counts all eligible product-outlet rows and respects coverage', () => {
+  const rows = [
+    { storeId: 's1', store: 'Store 1', productName: 'A', currentStock: 1, daysLeft: 2, recommendation7: { orderQty: 1 }, recommendation10: { orderQty: 1 } },
+    { storeId: 's1', store: 'Store 1', productName: 'B', currentStock: 3, daysLeft: 20, recommendation7: { orderQty: 0 }, recommendation10: { orderQty: 2 } },
+    { storeId: 's2', store: 'Store 2', productName: 'C', currentStock: 0, hasRecentSales: true, reason: 'Missing snapshot' },
+    { storeId: 's2', store: 'Store 2', productName: 'D', currentStock: 0, hasRecentSales: false },
+    { storeId: 's2', store: 'Store 2', productName: 'E', currentStock: null },
+  ];
+  const seven = purchasingOverview(rows, '7', '2026-01-30');
+  assert.equal(seven.total, 3);
+  assert.deepEqual(seven.counts, { Urgent: 1, 'Reorder Soon': 0, Healthy: 1, 'Data Issues': 1 });
+  assert.equal(seven.outlets.find((store) => store.id === 's2').counts['Data Issues'], 1);
+  assert.deepEqual(seven.priority, [rows[0]]);
+  const ten = purchasingOverview(rows, '10', '2026-01-30');
+  assert.equal(ten.counts['Reorder Soon'], 1);
+  assert.equal(ten.counts.Healthy, 0);
+  assert.equal(purchasingOverview(rows, 'both', '2026-01-30').counts['Reorder Soon'], 1);
 });
 
 test('same-unit conversion must be one while MOQ remains independent', () => {
