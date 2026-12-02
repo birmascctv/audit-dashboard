@@ -810,7 +810,7 @@ async function downloadFile(file) {
   downloadingFileId.value = file.id;
   try {
     const res = await fetch(`/api/sales/files/${encodeURIComponent(file.id)}/original`);
-    await downloadArchivedCsvAsExcel(res, file.filename);
+    await downloadArchivedCsvAsExcel(res, file.filename, 'sales');
   } catch (downloadError) {
     toast.error(`Could not download Excel: ${downloadError.message}`);
   } finally {

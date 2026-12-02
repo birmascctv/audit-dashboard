@@ -575,7 +575,7 @@ async function downloadOriginal(file) {
     const response = await fetch(`/api/purchasing/history/${encodeURIComponent(file.id)}/original`, {
       headers: { Authorization: `Bearer ${getAuthToken()}` },
     });
-    await downloadArchivedCsvAsExcel(response, file.filename);
+    await downloadArchivedCsvAsExcel(response, file.filename, 'purchasing');
   } catch (err) { purchaseImportError.value = err.message; }
 }
 

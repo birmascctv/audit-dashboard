@@ -19,10 +19,9 @@
     "chartjs-plugin-annotation": "^3.1.0",
     "csv-parse": "^7.0.3",
     "dotenv": "^17.2.3",
-    "exceljs": "^4.4.0",
     "express": "^4.21.2",
+    "fflate": "^0.8.3",
     "html5-qrcode": "^2.3.8",
-    "jszip": "^3.10.2",
     "lucide-vue-next": "^1.0.0",
     "multer": "^1.4.5-lts.1",
     "vue": "^3.5.40",
@@ -32,6 +31,7 @@
   "devDependencies": {
     "@types/node": "^22.14.0",
     "@vitejs/plugin-vue": "^6.0.8",
+    "exceljs": "^4.4.0",
     "tailwindcss": "^4.3.3",
     "vite": "^6.2.3"
   }

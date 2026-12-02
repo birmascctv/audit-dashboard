@@ -676,7 +676,7 @@ function getPassRateBadgeClass(rate) {
 async function downloadAuditFile(f) {
   try {
     const res = await fetch(`/api/download-audit-file?audit_id=${encodeURIComponent(f.audit_id)}&archiveOnly=1`);
-    await downloadArchivedCsvAsExcel(res, f.file_name || `Audit_${f.store_name}_${f.year}_${f.month_name}.csv`);
+    await downloadArchivedCsvAsExcel(res, f.file_name || `Audit_${f.store_name}_${f.year}_${f.month_name}.csv`, 'audit');
   } catch (err) {
     alert(`File download failed: ${err.message}`);
   }

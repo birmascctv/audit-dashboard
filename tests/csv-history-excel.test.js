@@ -39,10 +39,19 @@ test('converts BOM-marked UTF-16 little and big endian', async () => {
   }
 });
 
+test('preserves XML-like escape sequences and whitespace as literal cell text', async () => {
+  const sheet = await roundTrip(Buffer.from('Code,Value\n001," _x000D_ & <tag> "\n002,_x005F_\n003,_X000D_'));
+  assert.deepEqual(sheet.getRow(2).values.slice(1), ['001', ' _x000D_ & <tag> ']);
+  assert.deepEqual(sheet.getRow(3).values.slice(1), ['002', '_x005F_']);
+  assert.deepEqual(sheet.getRow(4).values.slice(1), ['003', '_X000D_']);
+});
+
 test('converts the existing stock period report, including metadata and every row', async () => {
   const bytes = await readFile(new URL('../stock_period_list_15102026.csv', import.meta.url));
-  const rows = parseArchivedCsv(bytes);
-  const sheet = await roundTrip(bytes);
+  const rows = parseArchivedCsv(bytes, { format: 'stock' });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await archivedCsvToExcel(bytes, { format: 'stock' }));
+  const sheet = workbook.worksheets[0];
   assert.equal(sheet.rowCount, rows.length);
   for (let i = 0; i < rows.length; i++) {
     assert.deepEqual(sheet.getRow(i + 1).values.slice(1), rows[i]);
@@ -61,12 +70,30 @@ test('rejects malformed, ambiguous, unsupported and unrepresentable archives', (
   assert.throws(() => parseArchivedCsv(Buffer.alloc(0)), /empty/);
 });
 
-test('allows an explicit delimiter and legacy encoding when automatic detection is uncertain', () => {
-  assert.deepEqual(parseArchivedCsv(Buffer.from('a;b\nc;1,50'), { delimiter: ';' }), [['a', 'b'], ['c', '1,50']]);
-  assert.deepEqual(parseArchivedCsv(Buffer.from([0x4e, 0x61, 0x6d, 0x65, 0x0a, 0x63, 0x61, 0x66, 0xe9]), { encoding: 'windows-1252' }), [['Name'], ['café']]);
+test('uses known headers to select semicolon despite unquoted decimal commas', async () => {
+  const headers = 'Purchase Number;Purchase Date;Branch;Supplier Name;Category;Product Name;Unit;PO Qty';
+  const csv = Buffer.from(`${'Metadata\n'.repeat(11)}${headers}\n0001;01/01/2026;A;Vendor;Beer;Item;Box;1,50\n0002;02/01/2026;A;Vendor;Beer;Item;Box;2,25`);
+  const rows = parseArchivedCsv(csv, { format: 'purchasing' });
+  assert.equal(rows[11].length, 8);
+  assert.deepEqual(rows[12], ['0001', '01/01/2026', 'A', 'Vendor', 'Beer', 'Item', 'Box', '1,50']);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await archivedCsvToExcel(csv, { format: 'purchasing' }));
+  assert.deepEqual(workbook.worksheets[0].getRow(13).values.slice(1), rows[12]);
+  assert.throws(() => parseArchivedCsv(Buffer.from(`${'Metadata\n'.repeat(11)}${headers}\n0001;short`), { format: 'purchasing' }), /inconsistent/);
+  assert.throws(() => parseArchivedCsv(Buffer.from('Category,Criteria\nA,one,extra'), { format: 'audit' }), /inconsistent/);
 });
 
-test('download prompts for an ambiguous delimiter and preserves the filename stem', async () => {
+test('validates sales and audit headers without guessing when structures conflict', () => {
+  const sales = ['Branch', 'Sales Date In', 'Visit Purpose', 'Payment Method', 'Menu Category', 'Menu Category Detail', 'Menu', 'Qty', 'Price', 'Subtotal', 'Discount', 'Total After Bill Discount'];
+  const text = `Report, metadata\n${sales.join(';')}\nA;date;Dine;Cash;Beer;Detail;Item;1,5;2,5;3,75;0;3,75`;
+  const rows = parseArchivedCsv(Buffer.from(text), { format: 'sales' });
+  assert.deepEqual(rows[1], sales);
+  assert.equal(rows[2][7], '1,5');
+  assert.throws(() => parseArchivedCsv(Buffer.from('Category,Category;Criteria,Criteria\nA,B;C,D'), { format: 'audit' }), /ambiguous/);
+  assert.throws(() => parseArchivedCsv(Buffer.from('Branch;Sales Date In\nA;date'), { format: 'sales' }), /ambiguous/);
+});
+
+test('download uses the report format without a delimiter prompt and preserves the filename stem', async () => {
   const savedDocument = globalThis.document;
   const savedWindow = globalThis.window;
   const savedCreate = URL.createObjectURL;
@@ -75,14 +102,14 @@ test('download prompts for an ambiguous delimiter and preserves the filename ste
   const link = { click() {}, remove() {} };
   try {
     globalThis.document = { createElement: () => link, body: { appendChild() {} } };
-    globalThis.window = { prompt: () => 'semicolon' };
+    globalThis.window = { prompt: () => { throw new Error('unexpected prompt'); } };
     URL.createObjectURL = (value) => { blob = value; return 'blob:test'; };
     URL.revokeObjectURL = () => {};
-    await downloadArchivedCsvAsExcel(new Response('code;amount\n001;1,50'), 'Report.CSV');
+    await downloadArchivedCsvAsExcel(new Response('Category;Criteria;Score\nA;001;1,50\nB;002;2,50'), 'Report.CSV', 'audit');
     assert.equal(link.download, 'Report.xlsx');
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await blob.arrayBuffer());
-    assert.deepEqual(workbook.worksheets[0].getRow(2).values.slice(1), ['001', '1,50']);
+    assert.deepEqual(workbook.worksheets[0].getRow(2).values.slice(1), ['A', '001', '1,50']);
     await assert.rejects(downloadArchivedCsvAsExcel(new Response('', { status: 404 }), 'missing.csv'), /unavailable/);
   } finally {
     globalThis.document = savedDocument;

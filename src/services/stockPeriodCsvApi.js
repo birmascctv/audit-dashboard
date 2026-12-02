@@ -62,7 +62,7 @@ export async function downloadStockPeriodCsv(upload) {
     throw new Error(data.error || 'Could not download the stored CSV.');
   }
 
-  await downloadArchivedCsvAsExcel(response, upload.filename);
+  await downloadArchivedCsvAsExcel(response, upload.filename, 'stock');
 }
 
 export async function deleteStockPeriodCsv(uploadId) {
