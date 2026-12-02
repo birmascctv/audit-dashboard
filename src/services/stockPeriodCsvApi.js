@@ -1,3 +1,5 @@
+import { downloadArchivedCsvAsExcel } from '../utils/csvHistoryExcel.js';
+
 const API_BASE = '/api/stock-period-csv';
 
 async function readResponse(response, fallbackMessage) {
@@ -60,15 +62,7 @@ export async function downloadStockPeriodCsv(upload) {
     throw new Error(data.error || 'Could not download the stored CSV.');
   }
 
-  const blob = await response.blob();
-  const link = document.createElement('a');
-  const objectUrl = URL.createObjectURL(blob);
-  link.href = objectUrl;
-  link.download = upload.filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(objectUrl);
+  await downloadArchivedCsvAsExcel(response, upload.filename, 'stock');
 }
 
 export async function deleteStockPeriodCsv(uploadId) {

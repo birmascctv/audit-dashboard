@@ -2700,6 +2700,10 @@ async function startServer() {
         }
       }
 
+      if (req.query.archiveOnly === '1') {
+        return res.status(404).send('Original audit archive unavailable');
+      }
+
       // If physical file is not on disk, generate CSV from SQLite scores
       const cctvDb = storeAuditService.getCctvDb();
       if (!cctvDb) {

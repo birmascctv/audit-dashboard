@@ -11,6 +11,7 @@ import AnalyticsBarChart from '../components/AnalyticsBarChart.vue';
 import EmptyState from '../components/EmptyState.vue';
 import SkeletonBlock from '../components/SkeletonBlock.vue';
 import { useToast } from '../composables/useToast.js';
+import { downloadArchivedCsvAsExcel } from '../utils/csvHistoryExcel.js';
 
 const period = ref('all');
 const quick = ref('all');
@@ -809,17 +810,21 @@ async function downloadFile(file, original = false) {
   downloadingFileId.value = `${file.id}:${original ? 'original' : 'clean'}`;
   try {
     const res = await fetch(`/api/sales/files/${encodeURIComponent(file.id)}/${original ? 'original' : 'download'}`);
-    if (!res.ok) throw new Error(`Server returned HTTP ${res.status}.`);
-    const url = URL.createObjectURL(await res.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = file.filename || 'sales_clean.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    if (original) {
+      await downloadArchivedCsvAsExcel(res, file.filename, 'sales');
+    } else {
+      if (!res.ok) throw new Error(`Server returned HTTP ${res.status}.`);
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.filename || 'sales_clean.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
   } catch (downloadError) {
-    toast.error(`Could not download CSV: ${downloadError.message}`);
+    toast.error(`Could not download ${original ? 'Excel' : 'CSV'}: ${downloadError.message}`);
   } finally {
     downloadingFileId.value = null;
   }
@@ -1390,7 +1395,7 @@ onBeforeUnmount(() => {
             <thead class="bg-slate-50 text-[10px] font-bold uppercase text-slate-500"><tr><th class="px-4 py-2">File</th><th class="px-4 py-2">Uploaded</th><th class="px-4 py-2">Uploaded by</th><th class="px-4 py-2">Stores</th><th class="px-4 py-2 text-right">Rows</th><th class="px-4 py-2 text-right">Net sales</th><th class="px-4 py-2 text-right">Actions</th></tr></thead>
             <tbody><tr v-for="file in files" :key="file.id" class="border-t border-slate-100"><td class="px-4 py-3 font-semibold text-slate-800">{{ file.filename }}</td><td class="whitespace-nowrap px-4 py-3">{{ formatDateTime(file.uploaded_at) }}</td><td class="px-4 py-3">{{ file.uploader_verified ? file.uploaded_by : file.id === 'birmas-live' ? 'Birmas server' : 'Unknown' }}</td><td class="px-4 py-3">{{ file.stores || '—' }}</td><td class="px-4 py-3 text-right">{{ Number(file.row_count).toLocaleString() }}</td><td class="whitespace-nowrap px-4 py-3 text-right">{{ formatMoney(file.total_revenue) }}</td><td class="px-4 py-3"><div class="flex justify-end gap-2">
               <button class="flex items-center gap-1 rounded-lg border border-slate-200 p-2 text-teal-700 hover:bg-teal-50 disabled:opacity-50" title="Download clean CSV" :disabled="!!downloadingFileId" :aria-busy="downloadingFileId === `${file.id}:clean`" @click="downloadFile(file)"><LoaderCircle v-if="downloadingFileId === `${file.id}:clean`" class="h-3.5 w-3.5 animate-spin" /><Download v-else class="h-3.5 w-3.5" /><span v-if="downloadingFileId === `${file.id}:clean`" role="status">Preparing…</span><span v-else>Clean</span></button>
-              <button v-if="file.original_available" class="flex items-center gap-1 rounded-lg border border-slate-200 p-2 text-teal-700 hover:bg-teal-50 disabled:opacity-50" title="Download original CSV with all columns" :disabled="!!downloadingFileId" :aria-busy="downloadingFileId === `${file.id}:original`" @click="downloadFile(file, true)"><LoaderCircle v-if="downloadingFileId === `${file.id}:original`" class="h-3.5 w-3.5 animate-spin" /><Download v-else class="h-3.5 w-3.5" /><span v-if="downloadingFileId === `${file.id}:original`" role="status">Preparing…</span><span v-else>Original</span></button>
+              <button v-if="file.original_available" class="flex items-center gap-1 rounded-lg border border-slate-200 p-2 text-teal-700 hover:bg-teal-50 disabled:opacity-50" title="Download original as Excel with all columns" :disabled="!!downloadingFileId" :aria-busy="downloadingFileId === `${file.id}:original`" @click="downloadFile(file, true)"><LoaderCircle v-if="downloadingFileId === `${file.id}:original`" class="h-3.5 w-3.5 animate-spin" /><Download v-else class="h-3.5 w-3.5" /><span v-if="downloadingFileId === `${file.id}:original`" role="status">Preparing…</span><span v-else>Original</span></button>
               <span v-else class="self-center text-[10px] text-slate-400">Original unavailable</span>
               <button class="rounded-lg border border-slate-200 p-2 text-rose-600 hover:bg-rose-50" title="Delete this batch" @click="deletingFile = file"><Trash2 class="h-3.5 w-3.5" /></button></div></td></tr>
               <tr v-if="!files.length"><td colspan="7" class="p-0"><EmptyState title="No imported CSV batches." /></td></tr></tbody>
