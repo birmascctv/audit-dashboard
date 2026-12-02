@@ -11,6 +11,7 @@ import { isReorderStockEligible, normalizePurchasingPreferences } from '../utils
 import { useToast } from '../composables/useToast.js';
 import { matchesRecommendationStatus, recommendationGroup, recommendationStatuses, sameUnit, unitConversionIssue } from '../utils/reorderDecision.js';
 import { purchasingOverview } from '../utils/purchasingOverview.js';
+import { downloadArchivedCsvAsExcel } from '../utils/csvHistoryExcel.js';
 
 const { currentUser } = useAuth();
 const toast = useToast();
@@ -574,12 +575,7 @@ async function downloadOriginal(file) {
     const response = await fetch(`/api/purchasing/history/${encodeURIComponent(file.id)}/original`, {
       headers: { Authorization: `Bearer ${getAuthToken()}` },
     });
-    if (!response.ok) throw new Error(`Original file download failed (HTTP ${response.status}).`);
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url; link.download = file.filename; link.click();
-    URL.revokeObjectURL(url);
+    await downloadArchivedCsvAsExcel(response, file.filename);
   } catch (err) { purchaseImportError.value = err.message; }
 }
 
@@ -1140,7 +1136,7 @@ onUnmounted(() => {
           </dl>
           <p v-if="purchaseImportError" role="alert" class="text-sm text-red-700">{{ purchaseImportError }}</p>
           <div class="overflow-x-auto"><table class="purchasing-data-table purchasing-import-table"><thead><tr><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Uploaded by</th><th scope="col" class="text-right">Rows saved</th><th scope="col" class="text-right">Duplicates</th><th scope="col">Original CSV</th><th scope="col">Actions</th></tr></thead><tbody>
-            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><button v-if="item.archived" type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download original <ChevronRight :size="14" aria-hidden="true" /></button><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td><td><button type="button" class="purchasing-table-action purchasing-danger-action" :disabled="!item.canRemove" @click="confirmHistoryRemoval(item, $event.currentTarget)">Remove</button><span v-if="!item.canRemove" class="mt-1 block text-xs text-slate-600">Import ownership cannot be verified.</span></td></tr>
+            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><button v-if="item.archived" type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download <ChevronRight :size="14" aria-hidden="true" /></button><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td><td><button type="button" class="purchasing-table-action purchasing-danger-action" :disabled="!item.canRemove" @click="confirmHistoryRemoval(item, $event.currentTarget)">Remove</button><span v-if="!item.canRemove" class="mt-1 block text-xs text-slate-600">Import ownership cannot be verified.</span></td></tr>
             <tr v-if="!data.imports.length"><td colspan="7" class="p-8 text-center text-slate-600">No purchase-history CSVs uploaded yet.</td></tr>
           </tbody></table></div>
         </section>

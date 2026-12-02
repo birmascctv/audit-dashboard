@@ -308,7 +308,7 @@
                 type="button"
                 @click="downloadAuditFile(f)"
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold transition-all hover:scale-105 shadow-xs cursor-pointer"
-                title="Download this CSV file"
+                title="Download as Excel"
               >
                 <span>⬇️</span>
                 <span>Download</span>
@@ -385,6 +385,7 @@ const fmtDateLoose = (v) => fmtDate(v) || '—';
 import { ref, computed, onMounted, watch } from 'vue'
 import StoreMascot from './StoreMascot.vue'
 import { stripStoreBrand } from '../store-meta.js'
+import { downloadArchivedCsvAsExcel } from '../utils/csvHistoryExcel.js'
 
 const props = defineProps({
   refreshKey: {
@@ -674,20 +675,10 @@ function getPassRateBadgeClass(rate) {
 
 async function downloadAuditFile(f) {
   try {
-    const res = await fetch(`/api/download-audit-file?audit_id=${f.audit_id}`);
-    if (!res.ok) throw new Error('File download failed');
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.style.display = 'none';
-    a.href = url;
-    a.download = f.file_name || `Audit_${f.store_name}_${f.year}_${f.month_name}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
+    const res = await fetch(`/api/download-audit-file?audit_id=${encodeURIComponent(f.audit_id)}&archiveOnly=1`);
+    await downloadArchivedCsvAsExcel(res, f.file_name || `Audit_${f.store_name}_${f.year}_${f.month_name}.csv`);
   } catch (err) {
-    alert('File download failed');
+    alert(`File download failed: ${err.message}`);
   }
 }
 </script>
