@@ -569,16 +569,24 @@ async function refresh() {
   catch (err) { error.value = err.message || 'Purchasing data could not be loaded.'; }
 }
 
-async function downloadOriginal(file) {
+async function downloadOriginal(file, excel = false) {
   try {
+    purchaseImportError.value = '';
     const response = await fetch(`/api/purchasing/history/${encodeURIComponent(file.id)}/original`, {
       headers: { Authorization: `Bearer ${getAuthToken()}` },
     });
     if (!response.ok) throw new Error(`Original file download failed (HTTP ${response.status}).`);
-    const blob = await response.blob();
+    let blob;
+    if (excel) {
+      const { purchaseHistoryExcel } = await import('../utils/purchaseHistoryExcel.js');
+      const workbook = await purchaseHistoryExcel(await response.arrayBuffer());
+      blob = new Blob([workbook], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    } else {
+      blob = await response.blob();
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url; link.download = file.filename; link.click();
+    link.href = url; link.download = excel ? `${file.filename.replace(/\.csv$/i, '')}.xlsx` : file.filename; link.click();
     URL.revokeObjectURL(url);
   } catch (err) { purchaseImportError.value = err.message; }
 }
@@ -1140,7 +1148,7 @@ onUnmounted(() => {
           </dl>
           <p v-if="purchaseImportError" role="alert" class="text-sm text-red-700">{{ purchaseImportError }}</p>
           <div class="overflow-x-auto"><table class="purchasing-data-table purchasing-import-table"><thead><tr><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Uploaded by</th><th scope="col" class="text-right">Rows saved</th><th scope="col" class="text-right">Duplicates</th><th scope="col">Original CSV</th><th scope="col">Actions</th></tr></thead><tbody>
-            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><button v-if="item.archived" type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download original <ChevronRight :size="14" aria-hidden="true" /></button><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td><td><button type="button" class="purchasing-table-action purchasing-danger-action" :disabled="!item.canRemove" @click="confirmHistoryRemoval(item, $event.currentTarget)">Remove</button><span v-if="!item.canRemove" class="mt-1 block text-xs text-slate-600">Import ownership cannot be verified.</span></td></tr>
+            <tr v-for="item in data.imports" :key="item.id"><th scope="row"><strong>{{ item.filename }}</strong><span class="block text-xs text-slate-600">{{ item.fileSize ? `${number(item.fileSize / 1024, 1)} KB` : 'CSV import' }}</span></th><td>{{ item.uploadedAt ? `${dateDisplay(item.uploadedAt.slice(0, 10))} ${item.uploadedAt.slice(11, 16)}` : '—' }}</td><td>{{ item.uploadedBy || '—' }}</td><td class="text-right tabular-nums">{{ number(item.rowCount) }}</td><td class="text-right tabular-nums">{{ number(item.duplicateCount) }}</td><td><template v-if="item.archived"><button type="button" class="purchasing-table-action" @click="downloadOriginal(item)">Download original <ChevronRight :size="14" aria-hidden="true" /></button><button type="button" class="purchasing-table-action mt-1" @click="downloadOriginal(item, true)">Download Excel (.xlsx) <ChevronRight :size="14" aria-hidden="true" /></button></template><span v-else class="purchasing-archive-incomplete">Archive incomplete</span></td><td><button type="button" class="purchasing-table-action purchasing-danger-action" :disabled="!item.canRemove" @click="confirmHistoryRemoval(item, $event.currentTarget)">Remove</button><span v-if="!item.canRemove" class="mt-1 block text-xs text-slate-600">Import ownership cannot be verified.</span></td></tr>
             <tr v-if="!data.imports.length"><td colspan="7" class="p-8 text-center text-slate-600">No purchase-history CSVs uploaded yet.</td></tr>
           </tbody></table></div>
         </section>

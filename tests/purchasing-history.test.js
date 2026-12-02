@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { parsePurchasingCsv } from '../purchasingCsv.js';
+import { purchaseHistoryExcel } from '../src/utils/purchaseHistoryExcel.js';
+import ExcelJS from 'exceljs';
 import { purchaseHistoryClearHandler, purchaseHistoryRemovalHandler } from '../purchasingHistoryRoutes.js';
 import { captureStockSnapshot } from '../stockSnapshots.js';
 import {
@@ -40,6 +42,27 @@ function fixture() {
   const match = (name) => name.toUpperCase() === 'SUDIRMAN' ? 's' : null;
   return { stock, sales, match };
 }
+
+test('Excel export preserves original CSV rows, delimiters, text and leading zeros', async () => {
+  for (const delimiter of [',', ';', '\t', '|']) {
+    const header = ['Code', 'Description', 'Amount'].join(delimiter);
+    const text = `Title\r\n${'\r\n'.repeat(10)}${header}\r\n00123${delimiter}"  quoted${delimiter}value  "${delimiter}0007\r\n00002${delimiter}"line 1\nline ""2"""${delimiter}=1+1\r\n`;
+    const bytes = await purchaseHistoryExcel(Buffer.from(text));
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(bytes);
+    const sheet = workbook.getWorksheet('Purchase history');
+    assert.equal(sheet.getCell('A1').value, 'Title');
+    assert.equal(sheet.getCell('A12').value, 'Code');
+    assert.equal(sheet.getCell('B12').value, 'Description');
+    assert.equal(sheet.getCell('A13').value, '00123');
+    assert.equal(sheet.getCell('B13').value, `  quoted${delimiter}value  `);
+    assert.equal(sheet.getCell('C13').value, '0007');
+    assert.equal(sheet.getCell('A14').value, '00002');
+    assert.equal(sheet.getCell('B14').value, 'line 1\nline "2"');
+    assert.equal(sheet.getCell('C14').value, '=1+1');
+  }
+  await assert.rejects(purchaseHistoryExcel(Buffer.from([0xff])), /encoded data|encoding/i);
+});
 
 test('purchase CSV parser requires row-12 header and parses unit conversion and quantity', () => {
   const parsed = parsePurchasingCsv(csv());
