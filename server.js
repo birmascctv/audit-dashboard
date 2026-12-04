@@ -25,6 +25,8 @@ import {
   finishPurchaseArchive, listPurchaseHistoryImports, recordPurchasingWeeklyReview, getPurchaseHistoryReport,
 } from './purchasingStore.js';
 import { purchaseHistoryClearHandler, purchaseHistoryRemovalHandler } from './purchasingHistoryRoutes.js';
+import { initializeAccountManagement, ownsUsername } from './accountManagement.js';
+import { registerAccountRoutes } from './accountRoutes.js';
 
 export function parseSafeMoney(val) {
   if (val === undefined || val === null || val === '') return 0;
@@ -1094,20 +1096,20 @@ async function startServer() {
     const url = req.originalUrl.split('?')[0];
     const isConfig = /^\/api\/(wordpress|esb|birmas)\/(config|erp-config)$/.test(url) && req.method !== 'GET';
     const salesOnly = url.startsWith('/api/sales') && session.role === 'auditor';
-    const stockOnly = !url.startsWith('/api/sales') && session.role === 'admin' && !url.startsWith('/api/stores');
+    const stockOnly = !url.startsWith('/api/sales') && session.role === 'admin' && !url.startsWith('/api/stores') && !url.startsWith('/api/account/');
     if (isConfig && !['superadmin', 'owner'].includes(session.role)) return res.status(403).json({ success: false, error: 'Superadmin only.' });
     const stockWork = session.role === 'superadmin' && req.method !== 'GET' && /^\/api\/(upload|products|audit\/(scan|adjust|reset|finalize|notes|session)|crew)(\/|$)/.test(url);
     if (stockWork) return res.status(403).json({ success: false, error: 'Access denied.' });
     if (url.startsWith('/api/crew') && process.env.NODE_ENV !== 'development') return res.status(404).json({ success: false, error: 'Crew workflows are not enabled in this environment.' });
     if (url.startsWith('/api/crew') && !['owner', 'crew'].includes(session.role)) return res.status(403).json({ success: false, error: 'Crew access only.' });
-    if (session.role === 'crew') {
+    if (session.role === 'crew' && url !== '/api/account/credentials') {
       const crewAllowed =
         (req.method === 'GET' && ['/api/stores', '/api/products', '/api/audit/state', '/api/audit/notes', '/api/audit/history', '/api/audit/esb-freshness'].includes(url)) ||
         (['GET', 'POST'].includes(req.method) && /^\/api\/audit\/session\/[^/]+\/lock$/.test(url)) ||
         (req.method === 'POST' && ['/api/audit/scan', '/api/audit/adjust', '/api/audit/finalize', '/api/products/match-barcode'].includes(url)) ||
         (req.method === 'PUT' && url === '/api/audit/notes') ||
         (req.method === 'DELETE' && (url === '/api/audit/notes' || /^\/api\/products\/[^/]+\/barcode$/.test(url))) ||
-        url.startsWith('/api/crew/');
+        url.startsWith('/api/crew/') || url === '/api/account/credentials';
       if (!crewAllowed) return res.status(403).json({ success: false, error: 'Crew accounts can only use their Stock Audit crew page.' });
       if (!session.storeId) return res.status(403).json({ success: false, error: 'Crew account has no assigned store.' });
       req.authUser = session;
@@ -1133,7 +1135,8 @@ async function startServer() {
   });
 
   // Ensure SQLite tables are initialized
-  db.getDb();
+  initializeAccountManagement(db.getDb());
+  registerAccountRoutes(app, db.getDb);
 
   // 1. Stores API (Unified for both Store Audit CCTV and Physical Stock Audit)
   app.get('/api/stores', (req, res) => {
@@ -2125,11 +2128,15 @@ async function startServer() {
       const filename = body.filename || `Sales_Recap_${new Date().toISOString().slice(0, 10)}.csv`;
       const chunkSize = Number(body.chunkSize) || 1500;
       const sourceRowOffset = Number(body.sourceRowOffset ?? (Number(body.chunkIndex) || 0) * chunkSize);
-      const result = salesDb.insertSalesRows(salesDb.getSalesDb(), {
+      const salesDatabase = salesDb.getSalesDb();
+      const existingOwner = salesDatabase.prepare('SELECT uploaded_by, uploader_verified FROM sales_imports WHERE id = ?').get(fileId);
+      const uploadedBy = existingOwner?.uploader_verified && req.authUser && ownsUsername(db.getDb(), req.authUser.userId, existingOwner.uploaded_by)
+        ? existingOwner.uploaded_by : req.authUser?.username || 'Birmas server';
+      const result = salesDb.insertSalesRows(salesDatabase, {
         fileId,
         filename,
         fileSize: body.fileSize || '',
-        uploadedBy: req.authUser?.username || 'Birmas server',
+        uploadedBy,
         uploaderVerified: !!req.authUser,
         sourceRowOffset,
         rows: rawList,
@@ -2166,7 +2173,7 @@ async function startServer() {
 
   function canWriteSalesArchive(sqlite, fileId, user) {
     const owner = sqlite.prepare('SELECT uploaded_by, uploader_verified FROM sales_imports WHERE id = ?').get(fileId);
-    return !!owner?.uploader_verified && owner.uploaded_by === user?.username;
+    return !!owner?.uploader_verified && !!user && ownsUsername(db.getDb(), user.userId, owner.uploaded_by);
   }
 
   app.put('/api/sales/files/:id/archive/:index', express.raw({ type: 'application/octet-stream', limit: '1mb' }), (req, res) => {
@@ -3072,7 +3079,7 @@ async function startServer() {
 
   function canWritePurchaseArchive(sqlite, fileId, user) {
     const owner = sqlite.prepare('SELECT uploaded_by FROM purchasing_history_imports WHERE id=?').get(fileId);
-    return !!owner && owner.uploaded_by === user?.username;
+    return !!owner && !!user && ownsUsername(db.getDb(), user.userId, owner.uploaded_by);
   }
 
   app.put('/api/purchasing/history/:id/archive/:index', express.raw({ type: 'application/octet-stream', limit: '1mb' }), (req, res) => {

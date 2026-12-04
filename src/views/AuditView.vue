@@ -134,7 +134,7 @@ const sessionTimerLabel = computed(() => {
 const isUnlockModalOpen = ref(false);
 const isUnlocking = ref(false);
 const unlockError = ref('');
-const isSuperAdmin = computed(() => currentUser.value?.username === 'bertha');
+const isSuperAdmin = computed(() => currentUser.value?.id === 'user-bertha');
 
 async function handleUnlockConfirm() {
   if (!isSuperAdmin.value) return;

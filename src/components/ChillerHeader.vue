@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   LogOut,
   Menu,
+  Bell,
 } from 'lucide-vue-next';
 
 defineProps({
@@ -31,7 +32,16 @@ const profileOpen = ref(false);
 const signedInUsers = ref([]);
 const sessionsLoading = ref(false);
 const sessionsError = ref('');
+const unreadCount = ref(0);
 let sessionsTimer = null;
+let notificationsTimer = null;
+async function loadNotificationCount() {
+  if (currentUser.value?.id !== 'user-bertha') return;
+  try {
+    const data = await authFetchJson('/api/account/notifications');
+    unreadCount.value = data.unreadCount;
+  } catch { /* Leave the last known count visible. */ }
+}
 async function loadSignedInUsers() {
   if (sessionsLoading.value) return;
   sessionsLoading.value = true;
@@ -82,12 +92,17 @@ watch(profileOpen, (open) => {
   }
 });
 onMounted(() => {
+  loadNotificationCount();
+  notificationsTimer = setInterval(loadNotificationCount, 30000);
+  window.addEventListener('account-notifications-changed', loadNotificationCount);
   clockTimer = setInterval(() => { now.value = Date.now(); }, 5000);
   document.addEventListener('pointerdown', handleOutsidePointerDown);
 });
 onUnmounted(() => {
   clearInterval(clockTimer);
   clearInterval(sessionsTimer);
+  clearInterval(notificationsTimer);
+  window.removeEventListener('account-notifications-changed', loadNotificationCount);
   document.removeEventListener('pointerdown', handleOutsidePointerDown);
 });
 </script>
@@ -117,6 +132,9 @@ onUnmounted(() => {
         </div>
 
         <div class="flex items-center justify-between gap-2 sm:justify-end sm:gap-3 flex-wrap">
+          <router-link v-if="currentUser?.id === 'user-bertha'" to="/user-management" class="rounded-lg border border-slate-200 p-2 text-teal-700" :aria-label="`User notifications: ${unreadCount} unread`" title="User notifications">
+            <span class="flex items-center gap-1"><Bell class="h-4 w-4" /><span class="text-xs font-bold">{{ unreadCount }}</span></span>
+          </router-link>
           <div class="hidden sm:flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold" :class="online ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700'" :title="online ? 'Connected to server' : 'Offline - scans are saved locally'">
             <span class="h-2 w-2 rounded-full" :class="online ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'" />
             {{ online ? 'Live' : 'Offline' }}<span v-if="online" class="font-medium text-slate-500">· {{ updatedLabel }}</span>

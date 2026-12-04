@@ -228,32 +228,6 @@ function initTables(db) {
   `);
   db.exec(`CREATE TABLE IF NOT EXISTS login_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, ip TEXT, success INTEGER, reason TEXT, created_at TEXT);`);
 
-  // Seed & sync required users:
-  // - superadmin (superadmin666): can access both Stock Audit & Sales Report
-  // - mia (admin666): can ONLY access Sales Report
-  // - bertha (owner): everything and the only one who can unlock audits; superadmin: Store Audit, Audit Records, Sales Report
-  // - chrisna / auditor (auditor666): can ONLY access Stock Audit
-  const upsertUser = db.prepare(`
-    INSERT INTO users (id, username, email, password, name, role)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(username) DO UPDATE SET
-      name = excluded.name,
-      role = excluded.role;
-  `);
-  upsertUser.run('user-superadmin', 'superadmin', 'superadmin@birmas.id', hashPassword('superadmin666'), 'Super Admin', 'superadmin');
-  db.prepare("UPDATE users SET username = 'mia', email = 'mia@birmas.id', name = 'Mia' WHERE id = 'user-admin' AND username = 'admin';").run();
-  upsertUser.run('user-bertha', 'bertha', 'bertha@birmas.id', hashPassword('evania'), 'Bertha', 'owner');
-  upsertUser.run('user-admin', 'mia', 'mia@birmas.id', hashPassword('admin666'), 'Mia', 'admin');
-  upsertUser.run('user-chrisna', 'chrisna', 'chrisna@birmas.id', hashPassword('auditor666'), 'Chrisna', 'auditor');
-  upsertUser.run('user-auditor', 'auditor', 'auditor@birmas.id', hashPassword('auditor666'), 'Auditor Staff', 'auditor');
-  if (process.env.NODE_ENV === 'development') {
-    upsertUser.run('user-crew1', 'crew1', 'crew1@birmas.id', hashPassword('BirmasKuningan'), 'Birmas Kuningan Crew', 'crew');
-    upsertUser.run('user-crew2', 'crew2', 'crew2@birmas.id', hashPassword('BirmasKwitang'), 'Birmas Kwitang Crew', 'crew');
-    upsertUser.run('user-crew3', 'crew3', 'crew3@birmas.id', hashPassword('BirmasSudirman'), 'Birmas Sudirman Crew', 'crew');
-    db.prepare('UPDATE users SET store_id = ? WHERE id = ?').run('birmas-kuningan', 'user-crew1');
-    db.prepare('UPDATE users SET store_id = ? WHERE id = ?').run('birmas-kwitang', 'user-crew2');
-    db.prepare('UPDATE users SET store_id = ? WHERE id = ?').run('birmas-sudirman', 'user-crew3');
-  }
   for (const u of db.prepare('SELECT id, password FROM users;').all()) {
     if (!String(u.password).startsWith('scrypt$')) db.prepare('UPDATE users SET password = ? WHERE id = ?;').run(hashPassword(u.password), u.id);
   }

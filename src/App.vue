@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuth } from './composables/useAuth.js';
 import { isSessionExpired, SESSION_MAX_AGE_MS } from './services/authFetch.js';
 import { useToast } from './composables/useToast.js';
-import { CalendarDays, ClipboardCheck, ClipboardList, ShoppingCart, TrendingUp, UploadCloud } from 'lucide-vue-next';
+import { CalendarDays, ClipboardCheck, ClipboardList, ShoppingCart, TrendingUp, UploadCloud, Settings, Users } from 'lucide-vue-next';
 import ToastHost from './components/ToastHost.vue';
 import ChillerHeader from './components/ChillerHeader.vue';
 
@@ -39,6 +39,8 @@ const pageNames = {
   '/sales': ['Sales Report'],
   '/sales/esb-analytics': ['Sales Report', 'ESB Analytics'],
   '/purchasing': ['Purchasing'],
+  '/account-settings': ['Account Settings'],
+  '/user-management': ['User Management'],
 };
 const crumbs = computed(() => pageNames[route.path] || []);
 const navItems = computed(() => [
@@ -49,6 +51,8 @@ const navItems = computed(() => [
   canAccessAuditRecords.value && { to: '/audit-records', label: 'Audit Records', icon: ClipboardList },
   canAccessSalesReport.value && { to: '/sales', label: 'Sales Report', icon: TrendingUp },
   canAccessRestockPlanner.value && { to: '/purchasing', label: 'Purchasing', icon: ShoppingCart },
+  currentUser.value?.id === 'user-bertha' && { to: '/user-management', label: 'User Management', icon: Users },
+  currentUser.value && { to: '/account-settings', label: 'Account Settings', icon: Settings },
 ].filter(Boolean));
 watch(() => route.fullPath, (path, previous) => {
   if (path === '/login' || !desktopNavigation.value) sidebarOpen.value = false;

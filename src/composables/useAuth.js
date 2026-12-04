@@ -68,7 +68,7 @@ export function useAuth() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username: usernameInput.trim(),
-          password: passwordInput.trim(),
+          password: passwordInput,
         }),
       });
 

@@ -8,6 +8,8 @@ import SalesReportView from '../views/SalesReportView.vue';
 import EsbAnalyticsView from '../views/EsbAnalyticsView.vue';
 import RestockPlannerView from '../views/RestockPlannerView.vue';
 import LoginView from '../views/LoginView.vue';
+import AccountSettingsView from '../views/AccountSettingsView.vue';
+import UserManagementView from '../views/UserManagementView.vue';
 import { isSessionExpired } from '../services/authFetch.js';
 import { canAccessPurchasing } from '../utils/purchasingAccess.js';
 
@@ -87,6 +89,8 @@ const routes = [
     meta: { requiresAuth: true, restockAccess: true },
   },
   { path: '/restock-planner', redirect: '/purchasing' },
+  { path: '/account-settings', name: 'AccountSettings', component: AccountSettingsView, meta: { requiresAuth: true } },
+  { path: '/user-management', name: 'UserManagement', component: UserManagementView, meta: { requiresAuth: true, developerOnly: true } },
   {
     path: '/login',
     name: 'Login',
@@ -134,6 +138,9 @@ router.beforeEach((to, from, next) => {
   }
 
   if (to.meta?.restockAccess && !canAccessPurchasing(user?.id)) {
+    return next(userRole === 'admin' ? '/sales' : userRole === 'crew' ? '/stock-audit-crew' : '/store-audit');
+  }
+  if (to.meta?.developerOnly && user?.id !== 'user-bertha') {
     return next(userRole === 'admin' ? '/sales' : userRole === 'crew' ? '/stock-audit-crew' : '/store-audit');
   }
 
